@@ -1,0 +1,6 @@
+/datasets
+/weights
+/features
+
+*.pkl
+*.pyc
