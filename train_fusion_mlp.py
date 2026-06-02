@@ -1,6 +1,7 @@
 import os
 import argparse
 import shutil
+import json
 import numpy as np
 from tqdm import tqdm
 
@@ -11,7 +12,36 @@ from torch.utils.data import DataLoader
 from config import FEATURES_ROOT, WEIGHTS_ROOT
 from utils.fusion_models import SimpleMLP
 from utils.fusion_utils import fuse_features, FeatureDataset
-from utils.train_utils import EarlyStopping
+
+
+class FusionEarlyStopping:
+    def __init__(self, patience=50, verbose=False):
+        self.patience = patience
+        self.verbose = verbose
+        self.counter = 0
+        self.best_score = None
+        self.early_stop = False
+        self.best_epoch = 0
+
+    def __call__(self, acc, epoch, model, save_dir):
+        if self.best_score is None or acc >= self.best_score:
+            self.best_score = acc
+            self.best_epoch = epoch
+            self.save_checkpoint(model, save_dir)
+            self.counter = 0
+            return
+
+        self.counter += 1
+        if self.verbose:
+            print(f"EarlyStopping counter: {self.counter} out of {self.patience}")
+        if self.counter >= self.patience:
+            self.early_stop = True
+
+    def save_checkpoint(self, model, save_dir):
+        save_path = os.path.join(save_dir, 'best_network.pth')
+        torch.save(model.state_dict(), save_path)
+        if self.verbose:
+            print(f"Validation accuracy updated. Saving model to: {save_path}")
 
 
 def main(args):
@@ -72,13 +102,15 @@ def main(args):
     model = SimpleMLP(input_dim, num_classes, hidden_dim=args.hidden_dim, dropout=args.dropout).to(args.device)
     
     criterion = nn.CrossEntropyLoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
-    stopper = EarlyStopping(patience=args.patience, verbose=True)
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=args.step_size, gamma=args.gamma)
+    stopper = FusionEarlyStopping(patience=args.patience, verbose=True)
 
     # 5. Training loop
     for epoch in range(args.epochs):
         model.train()
         total_loss, correct = 0.0, 0
+        print(f"lr = {optimizer.param_groups[0]['lr']}")
         pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}")
         for x, y in pbar:
             x, y = x.to(args.device), y.to(args.device)
@@ -94,7 +126,8 @@ def main(args):
         
         avg_train_loss = total_loss / len(train_loader.dataset)
         train_acc = correct / len(train_loader.dataset)
-        
+        scheduler.step()
+
         model.eval()
         correct_test = 0
         with torch.no_grad():
@@ -123,10 +156,35 @@ def main(args):
     summary_file_path = os.path.join(save_weight_dir, 'training_summary.txt')
     try:
         with open(summary_file_path, 'w', encoding='utf-8') as f:
+            f.write(f"Hidden Dimension: {args.hidden_dim}\n")
+            f.write(f"Dropout: {args.dropout}\n")
+            f.write(f"Batch Size: {args.batch_size}\n")
+            f.write(f"Learning Rate: {args.lr}\n")
+            f.write(f"Weight Decay: {args.weight_decay}\n")
+            f.write(f"Step Size: {args.step_size}\n")
+            f.write(f"Gamma: {args.gamma}\n")
+            f.write(f"Patience: {args.patience}\n")
             f.write(f"Best Validation Accuracy: {best_acc:.4f}\n")
             f.write(f"Achieved at Epoch: {best_epoch}\n")
     except IOError as e:
         print(f"Error: Could not write summary to {summary_file_path}. Reason: {e}")
+
+    model_config_path = os.path.join(save_weight_dir, 'model_config.json')
+    try:
+        with open(model_config_path, 'w', encoding='utf-8') as f:
+            json.dump({
+                'input_dim': input_dim,
+                'hidden_dim': args.hidden_dim,
+                'dropout': args.dropout,
+                'batch_size': args.batch_size,
+                'lr': args.lr,
+                'weight_decay': args.weight_decay,
+                'step_size': args.step_size,
+                'gamma': args.gamma,
+                'patience': args.patience,
+            }, f)
+    except IOError as e:
+        print(f"Error: Could not write model config to {model_config_path}. Reason: {e}")
 
     summary_message = (
         f"\n{'='*50}\n"
@@ -155,12 +213,15 @@ if __name__ == "__main__":
                         help='Normalization maximum value for cranium features.')
     
     parser.add_argument('--epochs', type=int, default=100, help='Number of training epochs.')
-    parser.add_argument('--batch_size', type=int, default=64, help='Batch size for training.')
-    parser.add_argument('--lr', type=float, default=0.001, help='Learning rate.')
-    parser.add_argument('--patience', type=int, default=20, help='Patience for early stopping.')
-    
-    parser.add_argument('--hidden_dim', type=int, default=1024, help='Dimension of the MLP hidden layer.')
-    parser.add_argument('--dropout', type=float, default=0.5, help='Dropout rate.')
+    parser.add_argument('--batch_size', type=int, default=128, help='Batch size for training.')
+    parser.add_argument('--lr', type=float, default=0.01, help='Learning rate.')
+    parser.add_argument('--patience', type=int, default=50, help='Patience for early stopping.')
+    parser.add_argument('--weight_decay', type=float, default=0.001, help='Adam weight decay.')
+    parser.add_argument('--step_size', type=int, default=20, help='StepLR step size.')
+    parser.add_argument('--gamma', type=float, default=0.8, help='StepLR gamma.')
+
+    parser.add_argument('--hidden_dim', type=int, default=2560, help='Dimension of the MLP hidden layer.')
+    parser.add_argument('--dropout', type=float, default=0.8, help='Dropout rate.')
     parser.add_argument('--device', type=str, default='cuda:0', help='Computation device (e.g., "cuda:0" or "cpu").')
     
     args = parser.parse_args()
