@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from config import DATASET_ROOT, WEIGHTS_ROOT, FEATURES_ROOT, DEFAULT_WEIGHT_FILE
 from utils.data_utils import load_genus_dataset, load_species_dataset
-from utils.model_utils import build_model
+from utils.model_utils import FusionFeatureExtractor, build_model
 
 
 def extract_features(model: nn.Module, data_loader: DataLoader, device: str) -> np.ndarray:
@@ -82,9 +82,9 @@ def main(args):
     model = build_model(args.model_name, num_classes, use_pretrained=False).to(args.device)
     model.load_state_dict(torch.load(weights_path, map_location=args.device))
 
-    # Remove the final classification layer to get feature embeddings
+    # Prepare backbone features for fusion training.
     if args.model_name.startswith('efficientnet'):
-        model.classifier[-1] = nn.Identity()
+        model = FusionFeatureExtractor(model).to(args.device)
     elif 'resnet' in args.model_name:
         model.fc = nn.Identity()
     else:

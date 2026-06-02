@@ -3,6 +3,24 @@ import torchvision.models as models
 from torchvision.models import get_model_weights
 
 
+class FusionFeatureExtractor(nn.Module):
+    """Feature extractor for fusion training and inference."""
+    def __init__(self, model: nn.Module):
+        super().__init__()
+        if not hasattr(model, 'features'):
+            raise NotImplementedError("Fusion feature extraction requires a model with a 'features' module.")
+        self.features = model.features
+        self.process = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Flatten(start_dim=1),
+            nn.ReLU(inplace=True),
+        )
+
+    def forward(self, x):
+        x = self.features(x)
+        return self.process(x)
+
+
 def build_model(model_name, num_classes, use_pretrained=True):
     """Builds a model from torchvision and replaces its classifier head."""
     

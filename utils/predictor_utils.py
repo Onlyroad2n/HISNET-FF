@@ -1,4 +1,5 @@
 import os
+import json
 from typing import Dict
 
 import joblib
@@ -9,8 +10,17 @@ from PIL import Image
 
 from .data_utils import get_data_transforms
 from .fusion_models import SimpleMLP
-from .model_utils import build_model
+from .model_utils import FusionFeatureExtractor, build_model
 from config import WEIGHTS_ROOT as CFG_WEIGHTS_ROOT
+
+
+def _infer_fusion_dimensions(state_dict: Dict[str, torch.Tensor]):
+    """Infer fusion model dimensions from a checkpoint."""
+    return {
+        'input_dim': state_dict['fc1.weight'].shape[1],
+        'hidden_dim': state_dict['fc1.weight'].shape[0],
+        'num_classes': state_dict['fc3.weight'].shape[0],
+    }
 
 
 class HierarchicalPredictor:
@@ -145,9 +155,8 @@ class FusionHierarchicalPredictor:
         model = build_model(self.model_name, num_classes=num_classes, use_pretrained=False).to(self.device)
         model.load_state_dict(torch.load(base_path, map_location=self.device))
         
-        # Replace the classifier with an identity layer
-        if hasattr(model, 'classifier') and isinstance(model.classifier, nn.Sequential):
-            model.classifier[-1] = nn.Identity()
+        if self.model_name.startswith('efficientnet'):
+            model = FusionFeatureExtractor(model).to(self.device)
         elif hasattr(model, 'fc'):
             model.fc = nn.Identity()
         else:
@@ -177,22 +186,32 @@ class FusionHierarchicalPredictor:
                 os.path.join(base_weights_path, 'cranium', 'best_network.pth'), backbone_num_classes)
             teeth_extractor = self._prepare_feature_extractor(
                 os.path.join(base_weights_path, 'teeth', 'best_network.pth'), backbone_num_classes)
-            
-            # Get feature dimension from one of the models
-            temp_model = build_model(self.model_name, num_classes=backbone_num_classes)
-            if hasattr(temp_model, 'classifier') and isinstance(temp_model.classifier, nn.Sequential):
-                feature_dim = temp_model.classifier[-1].in_features
-            else:
-                feature_dim = temp_model.fc.in_features
+
+            fusion_state = torch.load(os.path.join(base_fusion_path, 'best_fusion_model.pth'),
+                                      map_location=self.device)
+            inferred_dims = _infer_fusion_dimensions(fusion_state)
+            model_config_path = os.path.join(base_fusion_path, 'model_config.json')
+            model_config = {}
+            if os.path.exists(model_config_path):
+                with open(model_config_path, encoding='utf-8') as f:
+                    model_config = json.load(f)
+
+            fusion_input_dim = model_config.get('input_dim') or inferred_dims['input_dim']
+            model_hidden_dim = model_config.get('hidden_dim') or inferred_dims['hidden_dim']
+            fusion_dropout = model_config.get('dropout', 0.8)
 
             # Load scalers
             scaler_cranium = joblib.load(os.path.join(base_fusion_path, 'scaler_cranium.pkl'))
             scaler_teeth = joblib.load(os.path.join(base_fusion_path, 'scaler_teeth.pkl'))
 
             # Load Fusion MLP
-            fusion_mlp = SimpleMLP(input_dim=(feature_dim * 2), num_classes=mlp_num_classes).to(self.device)
-            fusion_mlp.load_state_dict(torch.load(os.path.join(base_fusion_path, 'best_fusion_model.pth'),
-                                                  map_location=self.device))
+            fusion_mlp = SimpleMLP(
+                input_dim=fusion_input_dim,
+                num_classes=mlp_num_classes,
+                hidden_dim=model_hidden_dim,
+                dropout=fusion_dropout,
+            ).to(self.device)
+            fusion_mlp.load_state_dict(fusion_state)
             fusion_mlp.eval()
 
             return {

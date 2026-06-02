@@ -111,13 +111,15 @@ Now, we can train the feature fusion MLP based on `cranium` and `teeth` features
 
 **Example: Training a genus-level fusion model**
 ```bash
-python train_fusion_mlp.py   --mode genus   --teeth_ratio 1.0   --cranium_ratio 1.0   --hidden_dim 1024   --epochs 100   --batch_size 64   --lr 0.001   --patience 20   --dropout 0.5   --device cuda:0
+python train_fusion_mlp.py --mode genus --teeth_ratio 1.0 --cranium_ratio 1.0 --epochs 100 --device cuda:0
 ```
 
 **Example: Training a species-level fusion model for the genus `Mogera`**
 ```bash
-python train_fusion_mlp.py --mode species --target_genus Mogera --teeth_ratio 1.0 --cranium_ratio 1.0 --hidden_dim 1024 --epochs 100 --batch_size 64 --lr 0.001 --patience 20 --dropout 0.5 --device cuda:0
+python train_fusion_mlp.py --mode species --target_genus Mogera --teeth_ratio 1.0 --cranium_ratio 1.0 --epochs 100 --device cuda:0
 ```
+
+The default fusion settings are `hidden_dim=2560`, `dropout=0.8`, `batch_size=128`, `lr=0.01`, `weight_decay=0.001`, `StepLR(step_size=20, gamma=0.8)`, and `patience=50`.
 > **Attention**: Repeat this step for all extracted features. The trained fusion-weights will be defaultly saved in the ./weights/fusion directory.
 
 ## Evaluation
@@ -137,20 +139,23 @@ Finally, we can evaluate the performance of the hierarchical model.Make sure the
 │       └── teeth
 │           └── ...  
 └── fusion
-    └── genus
-        ├── best_network.pth
-        ├── classes.txt
-        ├── scaler_cranium.pkl
-        ├── scaler_teeth.pkl
-        ├── training_summary.txt
-        └── species          
-            ├── Mogera
-            │   ├── cranium
-            │   │   └── ...
-            │   └── teeth
-            │       └── ...
-            └── Euroscaptor
-                └── ...
+    ├── genus
+    │   ├── best_fusion_model.pth
+    │   ├── classes.txt
+    │   ├── model_config.json
+    │   ├── scaler_cranium.pkl
+    │   ├── scaler_teeth.pkl
+    │   └── training_summary.txt
+    └── species
+        ├── Mogera
+        │   ├── best_fusion_model.pth
+        │   ├── classes.txt
+        │   ├── model_config.json
+        │   ├── scaler_cranium.pkl
+        │   ├── scaler_teeth.pkl
+        │   └── training_summary.txt
+        └── Euroscaptor
+            └── ...
 ```
 
 **Evaluating base models (e.g. `cranium`)**

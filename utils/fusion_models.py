@@ -1,16 +1,21 @@
 import torch.nn as nn
 
+
 class SimpleMLP(nn.Module):
-    """A simple Multi-Layer Perceptron (MLP) model for classification."""
-    def __init__(self, input_dim, num_classes, hidden_dim=1024, dropout=0.5):
+    """Fusion MLP for concatenated cranium and teeth features."""
+    def __init__(self, input_dim=5120, num_classes=51, hidden_dim=2560, dropout=0.8):
         super(SimpleMLP, self).__init__()
-        self.network = nn.Sequential(
-            nn.Linear(input_dim, hidden_dim),
-            nn.ReLU(inplace=True),
-            nn.Dropout(p=dropout),
-            nn.Linear(hidden_dim, num_classes)
-        )
+        self.flat = nn.Flatten(start_dim=1)
+        self.fc1 = nn.Linear(input_dim, hidden_dim)
+        self.relu = nn.ReLU()
+        self.dropout = nn.Dropout(dropout)
+        self.fc3 = nn.Linear(hidden_dim, num_classes)
 
     def forward(self, x):
-        """Defines the forward pass of the MLP."""
-        return self.network(x)
+        x = self.flat(x)
+        x = self.dropout(x)
+        x = self.fc1(x)
+        x = self.dropout(x)
+        x = self.relu(x)
+        x = self.fc3(x)
+        return x
